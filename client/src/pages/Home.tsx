@@ -98,6 +98,47 @@ export default function Home() {
     };
   };
 
+  // RSI (14-period) from price history
+  const calculateRSI = (period = 14): number | null => {
+    if (!prices || prices.length < period + 1) return null;
+    const slice = prices.slice(-(period + 1));
+    const changes = slice.map((p, i, arr) =>
+      i === 0 ? 0 : parseFloat(arr[i].priceUsd) - parseFloat(arr[i - 1].priceUsd)
+    ).slice(1);
+    const gains = changes.filter(c => c > 0);
+    const losses = changes.filter(c => c < 0).map(Math.abs);
+    const avgGain = gains.reduce((a, b) => a + b, 0) / period;
+    const avgLoss = losses.reduce((a, b) => a + b, 0) / period;
+    if (avgLoss === 0) return 100;
+    return 100 - (100 / (1 + avgGain / avgLoss));
+  };
+
+  // Simple Moving Average
+  const calculateSMA = (period: number): number | null => {
+    if (!prices || prices.length < period) return null;
+    const slice = prices.slice(-period).map(p => parseFloat(p.priceUsd));
+    return slice.reduce((a, b) => a + b, 0) / period;
+  };
+
+  // Bollinger Bands (20-period)
+  const calculateBollingerBands = (period = 20) => {
+    if (!prices || prices.length < period) return null;
+    const slice = prices.slice(-period).map(p => parseFloat(p.priceUsd));
+    const sma = slice.reduce((a, b) => a + b, 0) / period;
+    const variance = slice.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / period;
+    const stdDev = Math.sqrt(variance);
+    const upper = sma + 2 * stdDev;
+    const lower = sma - 2 * stdDev;
+    const currentPrice = parseFloat(prices[prices.length - 1].priceUsd);
+    const percentB = upper !== lower ? (currentPrice - lower) / (upper - lower) : 0.5;
+    return { upper, lower, sma, percentB };
+  };
+
+  const rsi = calculateRSI();
+  const sma10 = calculateSMA(10);
+  const sma20 = calculateSMA(20);
+  const bollingerBands = calculateBollingerBands();
+
   const alertInfo = getAlertInfo();
   const trend5m = getTrend(5);
   const trend30m = getTrend(30);
@@ -149,8 +190,17 @@ export default function Home() {
   const conversionRate = latest?.conversionRate ? parseFloat(latest.conversionRate) : 93;
   const lastUpdated = latest?.timestamp ? new Date(latest.timestamp) : new Date();
   const volumeInfo = latest?.volumeInfo ? JSON.parse(latest.volumeInfo) : null;
+  const marketData = (latest as any)?.marketData ? JSON.parse((latest as any).marketData) : null;
+  const goldPriceUsd: number | null = marketData?.goldPriceUsd ?? null;
+  const dxyValue: number | null = marketData?.dxyValue ?? null;
+  const goldSilverRatio: number | null = marketData?.goldSilverRatio ?? null;
 
   const latestPriceInr = (latestPriceUsd / 31.3) * conversionRate + marginX;
+
+  // ETF premium/discount vs calculated silver price
+  const etfPremiumPct = etfPrice && latestPriceInr
+    ? ((etfPrice - latestPriceInr) / latestPriceInr * 100)
+    : null;
 
   return (
     <div className="min-h-screen bg-background">
@@ -276,6 +326,150 @@ export default function Home() {
             />
           )}
         </div>
+
+        {/* Market Indicators Section */}
+        <section className="mb-8">
+          <h2 className="text-2xl font-bold font-display text-foreground mb-4">Market Indicators</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+            {/* RSI */}
+            <MetricCard
+              label="RSI (14-period)"
+              value={rsi !== null ? rsi.toFixed(1) : "—"}
+              subValue={
+                rsi === null ? "Need 15+ data points" :
+                rsi > 70 ? "Overbought — potential reversal" :
+                rsi < 30 ? "Oversold — potential bounce" :
+                "Neutral zone (30–70)"
+              }
+              icon={
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  rsi === null ? "bg-muted text-muted-foreground" :
+                  rsi > 70 ? "bg-rose-500/20 text-rose-500" :
+                  rsi < 30 ? "bg-emerald-500/20 text-emerald-500" :
+                  "bg-blue-500/20 text-blue-500"
+                }`}>
+                  {rsi === null ? "N/A" : rsi > 70 ? "OB" : rsi < 30 ? "OS" : "OK"}
+                </span>
+              }
+              className={
+                rsi !== null && rsi > 70 ? "border-l-4 border-rose-500" :
+                rsi !== null && rsi < 30 ? "border-l-4 border-emerald-500" :
+                ""
+              }
+              delay={0.1}
+            />
+
+            {/* Bollinger %B */}
+            <MetricCard
+              label="Bollinger %B"
+              value={bollingerBands !== null ? `${(bollingerBands.percentB * 100).toFixed(1)}%` : "—"}
+              subValue={
+                bollingerBands === null ? "Need 20+ data points" :
+                bollingerBands.percentB > 0.8 ? "Near upper band — resistance" :
+                bollingerBands.percentB < 0.2 ? "Near lower band — support" :
+                "Within bands — neutral"
+              }
+              icon={
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  bollingerBands === null ? "bg-muted text-muted-foreground" :
+                  bollingerBands.percentB > 0.8 ? "bg-rose-500/20 text-rose-500" :
+                  bollingerBands.percentB < 0.2 ? "bg-emerald-500/20 text-emerald-500" :
+                  "bg-blue-500/20 text-blue-500"
+                }`}>
+                  {bollingerBands === null ? "N/A" : bollingerBands.percentB > 0.8 ? "HIGH" : bollingerBands.percentB < 0.2 ? "LOW" : "MID"}
+                </span>
+              }
+              delay={0.2}
+            />
+
+            {/* SMA Cross Signal */}
+            <MetricCard
+              label="SMA 10 / SMA 20"
+              value={sma10 !== null && sma20 !== null ? `$${sma10.toFixed(2)} / $${sma20.toFixed(2)}` : "—"}
+              subValue={
+                sma10 === null || sma20 === null ? "Insufficient data" :
+                sma10 > sma20 ? "Golden Cross — bullish" :
+                "Death Cross — bearish"
+              }
+              icon={
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  sma10 === null || sma20 === null ? "bg-muted text-muted-foreground" :
+                  sma10 > sma20 ? "bg-emerald-500/20 text-emerald-500" :
+                  "bg-rose-500/20 text-rose-500"
+                }`}>
+                  {sma10 === null || sma20 === null ? "N/A" : sma10 > sma20 ? "BULL" : "BEAR"}
+                </span>
+              }
+              className={
+                sma10 !== null && sma20 !== null && sma10 > sma20 ? "border-b-4 border-emerald-500" :
+                sma10 !== null && sma20 !== null && sma10 <= sma20 ? "border-b-4 border-rose-500" :
+                ""
+              }
+              delay={0.3}
+            />
+
+            {/* ETF Premium/Discount */}
+            <MetricCard
+              label="ETF Premium/Discount"
+              value={etfPremiumPct !== null ? `${etfPremiumPct >= 0 ? "+" : ""}${etfPremiumPct.toFixed(2)}%` : "—"}
+              subValue={
+                etfPremiumPct === null ? "ETF data unavailable" :
+                etfPremiumPct > 0 ? "ETF trading above spot (premium)" :
+                "ETF trading below spot (discount)"
+              }
+              icon={
+                etfPremiumPct !== null && etfPremiumPct >= 0
+                  ? <ArrowUpRight className="w-6 h-6 text-emerald-500" />
+                  : <ArrowDownRight className="w-6 h-6 text-rose-500" />
+              }
+              delay={0.4}
+            />
+          </div>
+
+          {/* Market Correlation Row */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Gold Price */}
+            <MetricCard
+              label="Gold Price (XAU/USD)"
+              value={goldPriceUsd !== null ? `$${goldPriceUsd.toFixed(2)}` : "—"}
+              subValue="Strong positive correlation with silver"
+              icon={<Coins className="w-6 h-6 text-yellow-500" />}
+              delay={0.5}
+            />
+
+            {/* Gold/Silver Ratio */}
+            <MetricCard
+              label="Gold / Silver Ratio"
+              value={goldSilverRatio !== null ? goldSilverRatio.toFixed(1) : "—"}
+              subValue={
+                goldSilverRatio === null ? "Fetching data..." :
+                goldSilverRatio > 80 ? "Above 80 — silver historically cheap" :
+                goldSilverRatio < 50 ? "Below 50 — silver historically expensive" :
+                "Normal range (50–80)"
+              }
+              icon={
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  goldSilverRatio === null ? "bg-muted text-muted-foreground" :
+                  goldSilverRatio > 80 ? "bg-emerald-500/20 text-emerald-500" :
+                  goldSilverRatio < 50 ? "bg-rose-500/20 text-rose-500" :
+                  "bg-blue-500/20 text-blue-500"
+                }`}>
+                  {goldSilverRatio === null ? "N/A" : goldSilverRatio > 80 ? "CHEAP" : goldSilverRatio < 50 ? "PRICEY" : "FAIR"}
+                </span>
+              }
+              delay={0.6}
+            />
+
+            {/* DXY */}
+            <MetricCard
+              label="US Dollar Index (DXY)"
+              value={dxyValue !== null ? dxyValue.toFixed(2) : "—"}
+              subValue="Inverse correlation — strong USD typically pressures silver"
+              icon={<DollarSign className="w-6 h-6 text-blue-400" />}
+              delay={0.7}
+            />
+          </div>
+        </section>
 
         {/* Chart Section */}
         <section className="space-y-6">

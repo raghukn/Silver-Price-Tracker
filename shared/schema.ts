@@ -11,6 +11,7 @@ export const silverPrices = pgTable("silver_prices", {
   etfPrice: decimal("etf_price"), // Silver ETF price in INR
   marginX: decimal("margin_x").notNull().default("2"), // Configurable margin X
   volumeInfo: text("volume_info"), // JSON string for volume/sentiment
+  marketData: text("market_data"), // JSON: { goldPriceUsd, dxyValue, goldSilverRatio }
   timestamp: timestamp("timestamp").defaultNow().notNull(),
 });
 

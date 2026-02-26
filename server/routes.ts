@@ -31,22 +31,17 @@ async function scrapeSilverPrice() {
   try {
     console.log("Starting fetch of silver, exchange rates, and ETF...");
     
-    const [silverRes, inrRes, etfPrice] = await Promise.allSettled([
-      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/XAGX-USD", { 
-        timeout: 15000, 
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-          'Accept': 'application/json',
-        }
-      }),
-      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/INR=X", { 
-        timeout: 15000,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-          'Accept': 'application/json',
-        }
-      }),
-      fetchEtfPrice()
+    const yahooHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+      'Accept': 'application/json',
+    };
+
+    const [silverRes, inrRes, etfPrice, goldRes, dxyRes] = await Promise.allSettled([
+      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/XAGX-USD", { timeout: 15000, headers: yahooHeaders }),
+      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/INR=X", { timeout: 15000, headers: yahooHeaders }),
+      fetchEtfPrice(),
+      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/GC=F", { timeout: 15000, headers: yahooHeaders }),
+      axios.get("https://query1.finance.yahoo.com/v8/finance/chart/DX-Y.NYB", { timeout: 15000, headers: yahooHeaders }),
     ]);
 
     const lastPrice = await storage.getLatestPrice();
@@ -81,11 +76,28 @@ async function scrapeSilverPrice() {
       currentEtfPrice = etfPrice.value;
     }
 
+    // Extract Gold price (XAU/USD) and DXY
+    let goldPriceUsd: number | null = null;
+    let dxyValue: number | null = null;
+
+    if (goldRes.status === 'fulfilled' && goldRes.value.status === 200) {
+      const val = goldRes.value.data?.chart?.result?.[0]?.meta?.regularMarketPrice;
+      if (val) goldPriceUsd = val;
+    }
+
+    if (dxyRes.status === 'fulfilled' && dxyRes.value.status === 200) {
+      const val = dxyRes.value.data?.chart?.result?.[0]?.meta?.regularMarketPrice;
+      if (val) dxyValue = val;
+    }
+
+    const goldSilverRatio = goldPriceUsd && priceUsd ? parseFloat((goldPriceUsd / priceUsd).toFixed(2)) : null;
+    const marketData = JSON.stringify({ goldPriceUsd, dxyValue, goldSilverRatio });
+
     const currentMargin = 4;
     const priceInr = (priceUsd / TROY_OUNCE_TO_GRAMS) * conversionRate + currentMargin;
 
-    console.log(`[Scraper Success] XAG/USD: $${priceUsd} | USD/INR: ${conversionRate.toFixed(2)} | INR/g: ${priceInr.toFixed(2)}`);
-    
+    console.log(`[Scraper Success] XAG/USD: $${priceUsd} | XAU/USD: $${goldPriceUsd} | DXY: ${dxyValue} | Gold/Silver Ratio: ${goldSilverRatio} | USD/INR: ${conversionRate.toFixed(2)} | INR/g: ${priceInr.toFixed(2)}`);
+
     await storage.createSilverPrice({
       priceUsd: priceUsd.toString(),
       priceInr: priceInr.toFixed(2),
@@ -93,6 +105,7 @@ async function scrapeSilverPrice() {
       etfPrice: currentEtfPrice ? currentEtfPrice.toString() : null,
       marginX: currentMargin.toString(),
       volumeInfo: volumeInfo,
+      marketData: marketData,
     });
 
   } catch (err: any) {
